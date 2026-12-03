@@ -172,6 +172,9 @@
     - idpproxy_servers
   become: True
   gather_facts: True
+  # Run the handlers even when a later task fails: the IdP roles restart Tomcat from a handler at the
+  # end of the play, so a failed run would otherwise leave Tomcat on the previous webapp.
+  force_handlers: True
   tags: 
     - idp
   roles:
