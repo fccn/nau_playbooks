@@ -43,6 +43,22 @@ Example to get the first cluster node host name or IP address:
 xtradb_cluster_join: "{{ hostvars[groups['xtradb_servers'][0]].ansible_host }}"
 ```
 
+## Root password on the node
+
+The root password is passed to the container as `MYSQL_ROOT_PASSWORD`, so it is written in `docker-compose.yml`.
+The role makes that file readable only by root (`0600`).
+
+The `Makefile` stays world readable, because snmpd runs some of its targets (`silent-healthcheck`, `xtradb-connections-count`)
+as the `Debian-snmp` user. It does not contain the password: its targets read `MYSQL_ROOT_PASSWORD` from the
+environment of the running container, which gets it from `xtradb_mysql_root_password` like before.
+
+When you add a Makefile target that logs in to MySQL, write `MYSQL_PWD="$$MYSQL_ROOT_PASSWORD"` inside the
+`docker exec ... bash -c '...'`, never the Ansible variable. The deploy fails before writing the Makefile if the rendered
+file would contain the password.
+
+Because the compose file is `0600`, the targets that run `docker-compose` (`make deploy`, `make restart`, `make logs`) need
+root: use `sudo make ...`. `make ps` and the healthchecks only use `docker` and still work for a docker-group user.
+
 ## References
 
 - https://docs.percona.com/percona-xtradb-cluster/8.0/docker.html
