@@ -14,6 +14,8 @@
       32 letters and digits, and keep the user and host to letters, digits, '.', '_' and '-'.
       The password value is never printed.
     quiet: true
+  tags:
+    - docker_deploy
 
 - name: Wait until the XtraDB of this node is a synced member of the cluster
   command:
@@ -30,6 +32,8 @@
   delay: "{{ xtradb_exporter_wait_synced_delay }}"
   changed_when: false
   check_mode: false # read only
+  tags:
+    - docker_deploy
 
 - name: Test the login of the exporter MySQL user
   command:
@@ -50,6 +54,8 @@
   failed_when: false
   check_mode: false
   no_log: true
+  tags:
+    - docker_deploy
 
 # Global privileges (dynamic ones included), connection limit, grant option, and the number of schema, table and
 # column grants. The expected value is `PRIVILEGES|limit|NO|0`.
@@ -72,6 +78,8 @@
   register: xtradb_exporter_user_state
   changed_when: false
   check_mode: false
+  tags:
+    - docker_deploy
 
 - name: Decide if the exporter MySQL user has to be created or updated
   set_fact:
@@ -79,11 +87,15 @@
       {{ xtradb_exporter_login.rc != 0
          or (xtradb_exporter_user_state.stdout | trim) !=
             ((xtradb_exporter_mysql_privileges | sort | join(',')) ~ '|' ~ (xtradb_exporter_mysql_max_user_connections | string) ~ '|NO|0') }}
+  tags:
+    - docker_deploy
 
 - name: Report that the exporter MySQL user would be created or updated
   debug:
     msg: "Check mode: the MySQL user {{ xtradb_exporter_mysql_user }}@{{ xtradb_exporter_mysql_host }} would be created or updated."
   when: xtradb_exporter_user_needs_update | bool and ansible_check_mode
+  tags:
+    - docker_deploy
 
 # Galera replicates it, so the next nodes already find the user.
 - name: Create or update the exporter MySQL user
@@ -100,12 +112,16 @@
         ON *.* TO '{{ xtradb_exporter_mysql_user }}'@'{{ xtradb_exporter_mysql_host }}';
   when: xtradb_exporter_user_needs_update | bool
   no_log: true
+  tags:
+    - docker_deploy
 
 - name: Check if the exporter folder already exists
   stat:
     path: "{{ xtradb_exporter_docker_deploy_base_folder }}"
   register: xtradb_exporter_folder
   check_mode: false # read only
+  tags:
+    - docker_deploy
 
 # Not 0700: snmpd runs the healthcheck as its own user, which has to enter the folder.
 # The credentials file inside stays readable only by the container user.
@@ -114,6 +130,46 @@
     path: "{{ xtradb_exporter_docker_deploy_base_folder }}"
     state: directory
     mode: "0755"
+  tags:
+    - docker_deploy
+
+# Before create_host_path: false in the compose template, a container started without the credentials file made Docker
+# create an empty directory in its place, and writing the file failed on every later run. rmdir only removes an empty
+# directory: anything else in there stops the deploy, so nothing is deleted.
+- name: Check the path of the credentials file
+  stat:
+    path: "{{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf"
+  register: xtradb_exporter_credentials_path
+  check_mode: false # read only
+  tags:
+    - docker_deploy
+
+- name: Remove the empty directory Docker created in place of the credentials file
+  command:
+    argv:
+      - rmdir
+      - "{{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf"
+  register: xtradb_exporter_credentials_rmdir
+  failed_when: false
+  when: xtradb_exporter_credentials_path.stat.isdir | default(false)
+  tags:
+    - docker_deploy
+
+- name: Stop if the directory in place of the credentials file is not empty
+  fail:
+    msg: >-
+      {{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf is a directory that is not empty, so it was not removed
+      ({{ xtradb_exporter_credentials_rmdir.stderr | trim }}). Check what is in it, remove it by hand and run again.
+  when: xtradb_exporter_credentials_rmdir.rc | default(0) != 0
+  tags:
+    - docker_deploy
+
+- name: Report that the directory would be removed and the credentials file written
+  debug:
+    msg: "Check mode: {{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf is a directory; it would be removed (if empty) and the credentials file written."
+  when: ansible_check_mode and (xtradb_exporter_credentials_path.stat.isdir | default(false))
+  tags:
+    - docker_deploy
 
 # The only copy of the password on the host, readable only by the container user.
 - name: Write the credentials file of the exporter
@@ -129,14 +185,19 @@
     group: "{{ xtradb_exporter_gid }}"
     mode: "0400"
   register: xtradb_exporter_credentials_out
+  when: not (ansible_check_mode and (xtradb_exporter_credentials_path.stat.isdir | default(false)))
   no_log: true
   diff: false
+  tags:
+    - docker_deploy
 
 # ansible-docker-deploy cannot run in a folder that check mode did not create.
 - name: Report that the exporter container would be deployed
   debug:
     msg: "Check mode: the exporter container would be deployed after the folder {{ xtradb_exporter_docker_deploy_base_folder }} is created."
   when: ansible_check_mode and not xtradb_exporter_folder.stat.exists
+  tags:
+    - docker_deploy
 
 - name: Deploy the exporter container
   include_role:

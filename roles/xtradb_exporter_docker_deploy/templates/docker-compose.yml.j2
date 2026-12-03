@@ -35,4 +35,11 @@ services:
       - --exporter.lock_wait_timeout={{ xtradb_exporter_lock_wait_timeout }}
       - --exporter.max_open_connections={{ xtradb_exporter_max_open_connections }}
     volumes:
-      - {{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf:/etc/exporter/.my.cnf:ro
+      # Long syntax for create_host_path: false. With the short syntax, starting the container before the credentials
+      # file exists makes Docker create an empty directory in its place, and every later deploy fails on it.
+      - type: bind
+        source: {{ xtradb_exporter_docker_deploy_base_folder }}/.my.cnf
+        target: /etc/exporter/.my.cnf
+        read_only: true
+        bind:
+          create_host_path: false

@@ -77,6 +77,17 @@ of that play. The database of that node is already deployed and keepalived is re
 `--limit`, or deploy the databases without the exporters with `--skip-tags node_exporter,xtradb_exporter` (the tags of the
 node exporter role, which runs right after this one, and of this one).
 
+`--tags docker_deploy` runs this whole role, as a run without tags does: it waits for the node to be synced, creates or
+updates the exporter MySQL user (replicated by Galera), writes the credentials file and deploys the container. To deploy
+only the databases, use `--tags docker_deploy --skip-tags node_exporter,xtradb_exporter`.
+
+If `.my.cnf` in the exporter folder is an empty directory instead of a file (a container started before the file existed,
+possible with the roles before the `create_host_path: false` mount), the role removes it and writes the file on the next
+run. If that directory is not empty, the deploy stops and says so: check what is in it, remove it by hand and run again.
+
+The exporter does not start without `.my.cnf`: `make deploy` (or `docker-compose up -d`) in the exporter folder then fails
+with `bind source path does not exist: .../.my.cnf` instead of creating an empty directory. Run the role to write the file.
+
 The credentials file and the SQL are hidden from `--diff` and the logs (`no_log`).
 
 Running it again does not restart the exporter, and the MySQL user is only touched when it differs. The recap still
