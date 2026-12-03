@@ -1,4 +1,27 @@
 ---
+# The Makefile is world-readable (snmpd runs its targets), so it must never contain the root password: a target that
+# writes MYSQL_PWD="{{ xtradb_mysql_root_password }}" instead of "$$MYSQL_ROOT_PASSWORD" fails here, before the file
+# is written. Rendered on the controller; only the true/false result is kept.
+- name: Check whether the Makefile would contain the root password
+  set_fact:
+    xtradb_makefile_has_root_password: >-
+      {{ (xtradb_mysql_root_password | length > 0)
+         and (xtradb_mysql_root_password in lookup('template', 'Makefile', template_vars={'docker_deploy_services': ['xtradb']})) }}
+  no_log: true
+  tags:
+    - docker_deploy
+
+- name: Fail if the Makefile would contain the root password
+  assert:
+    that:
+      - not (xtradb_makefile_has_root_password | bool)
+    fail_msg: >-
+      roles/xtradb_docker_deploy/templates/Makefile contains the XtraDB root password. The Makefile is world-readable:
+      use MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" inside the docker exec bash -c '...' (see the README).
+    quiet: true
+  tags:
+    - docker_deploy
+
 - name: Install make
   package:
     name: make
@@ -56,6 +79,24 @@
     docker_deploy_shell_start_default_additional_parameters: "--timeout {{ xtradb_docker_stop_timeout }}"
     docker_deploy_healthcheck_retries: "{{ xtradb_docker_deploy_healthcheck_retries }}"
     docker_deploy_healthcheck_delay:   "{{ xtradb_docker_deploy_healthcheck_delay }}"
+  tags:
+    - docker_deploy
+
+# The compose file holds MYSQL_ROOT_PASSWORD. Readable only by root: snmpd and the healthchecks do not read it.
+# The template keeps the mode of an existing file, so this sticks after the first run.
+- name: Check if the compose file exists
+  stat:
+    path: "{{ xtradb_docker_deploy_base_folder }}/docker-compose.yml"
+  register: xtradb_compose_file
+  check_mode: false # read only
+  tags:
+    - docker_deploy
+
+- name: Make the compose file readable only by root
+  file:
+    path: "{{ xtradb_docker_deploy_base_folder }}/docker-compose.yml"
+    mode: "0600"
+  when: xtradb_compose_file.stat.exists
   tags:
     - docker_deploy
 
