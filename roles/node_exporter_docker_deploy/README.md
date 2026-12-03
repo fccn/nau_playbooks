@@ -50,6 +50,17 @@ ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit 'xtradb_ser
 
 On the node, `make healthcheck` in `/nau/ops/node-exporter` checks the container and the metrics.
 
+`make healthcheck` only looks for `node_uname_info`, so it does not notice a collector that fails: the scrape still
+answers, and that collector's series are simply missing (for example `pressure` on a kernel without PSI). After a deploy
+that changes `node_exporter_collectors`, check them on the node:
+
+```bash
+curl -s http://<node-ip>:9100/metrics | grep '^node_scrape_collector_success'   # every collector must be 1
+curl -s http://<node-ip>:9100/metrics | grep -c '^node_pressure'                # 5
+```
+
+or in Prometheus: `node_scrape_collector_success{job="xtradb-node"} == 0` must return nothing.
+
 If it fails on a node (for example port 9100 is already in use), the rolling XtraDB deploy stops there, before the remaining
 nodes, like any other failure of that play. The database of that node is already deployed and keepalived is already restored.
 Fix it and carry on with the remaining nodes, or leave both exporters out:
@@ -88,7 +99,11 @@ snmpwalk -v 2c -c <community> <node> 'NET-SNMP-EXTEND-MIB::nsExtendOutputFull."n
   reachable from the Prometheus pods. `xtradb_servers_firewall_ports` is commented out in every environment today, so 9100 is
   open; if that list is ever enabled, add 9100 next to the 9104 of the XtraDB exporter (the commented example in
   `secure-nau-data` has both).
-- Only the collectors in `node_exporter_collectors` are enabled (CPU, memory, filesystem, disks, load, network, uname, stat, vmstat).
+- Only the collectors in `node_exporter_collectors` are enabled (CPU, memory, filesystem, disks, load, network, uname, stat, vmstat, pressure, time).
+  `pressure` reads `/proc/pressure` (kernel 4.20+; the XtraDB VMs run 5.15) and shows how long tasks waited for CPU, memory or I/O.
+  `time` exposes the clock of the VM (`node_time_seconds`), which generic node dashboards use for the uptime. It also exposes
+  `node_time_zone_offset_seconds` and two `node_time_clocksource_*_info` series. The time zone is the container's (UTC),
+  not the VM's: do not build anything on it.
   The filesystem metrics also include `tmpfs` mounts, filter by `fstype` in the queries.
 - A crash does not restart it forever: `on-failure:5`, then it stays `Exited`, so it never blocks the deploy of the other roles.
   `stop_signal: SIGKILL` makes a normal stop exit with 137, so Docker brings it back after a reboot.
