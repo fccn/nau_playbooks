@@ -51,6 +51,9 @@
 #   for the environment in secure-nau-data. To deploy only that (the tag deploys it even when the flag is not set):
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit 'xtradb_servers[-1]' -e xtradb_deploy=true --tags node_exporter
 #
+#   --tags docker_deploy on the XtraDB servers also deploys both exporters (where enabled). Databases only:
+#     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit xtradb_servers -e xtradb_deploy=true --tags docker_deploy --skip-tags node_exporter,xtradb_exporter
+#
 #   To deploy ClickHouse databases
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit clickhouse_servers -e clickhouse_deploy=true
 #

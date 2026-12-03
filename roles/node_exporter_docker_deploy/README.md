@@ -72,6 +72,9 @@ ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit <remaining 
 ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit xtradb_servers -e xtradb_deploy=true --skip-tags node_exporter,xtradb_exporter
 ```
 
+`--tags docker_deploy` deploys this role and the XtraDB exporter too, as a run without tags does. For the databases only,
+add `--skip-tags node_exporter,xtradb_exporter`.
+
 ## Monitoring with SNMP (Icinga)
 
 `group_vars/xtradb_servers.yml` adds an `extend` to the snmpd configuration of the XtraDB nodes, like the other roles do.
