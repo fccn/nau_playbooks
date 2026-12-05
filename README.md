@@ -61,6 +61,22 @@ To run an ansible playbook, like for example the `deploy.yml` playbook, use a si
 ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit XPTO
 ```
 
+## Run the IdP proxy playbook
+
+The IdP proxy (Shibboleth IdP 3.4.4 on CentOS 7) is deployed by `idp.yml`, not `deploy.yml`, with
+Ansible 2.10 in its own virtual environment (`venv-idp`). The Ansible of `requirements.txt` cannot
+manage the IdP hosts' Python 2, which the roles need. `run-ansible-idp-playbook` creates that
+environment and runs the playbook:
+```bash
+./run-ansible-idp-playbook <env> idp.yml --check
+./run-ansible-idp-playbook <env> idp.yml
+```
+
+Each run reinstalls Tomcat and the IdP and restarts Tomcat several times, so logins in progress fail:
+deploy at a quiet hour. In `--check` mode the play stops at the IdP reinstall, because the files it
+would create do not exist yet; that is expected. Do not use `--diff`: it prints secrets from
+`idp-custom.properties`.
+
 ## Run the firewall playbook
 
 `firewall.yml` (re)applies the iptables firewall configuration, independent of `deploy.yml`. It

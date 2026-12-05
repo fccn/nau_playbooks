@@ -1,0 +1,45 @@
+---
+# Deploys the IdP proxy (Shibboleth IdP 3.4.4, Tomcat, Apache, PostgreSQL on CentOS 7).
+#
+# Runs with Ansible 2.10, not with the controller of the other playbooks:
+#   ./run-ansible-idp-playbook <env> idp.yml [--check]
+#
+# Why a separate playbook and Ansible version:
+# - ansible-core 2.17 and later cannot manage Python 2 targets, and the CentOS 7 IdP hosts need their
+#   system Python 2: the yum, pexpect and psycopg2 bindings the roles use only exist there.
+# - Ansible 2.10 cannot load the newer roles used by deploy.yml.
+#
+# Each run reinstalls Tomcat and the IdP from scratch and generates a new IdP sealer key, and restarts
+# Tomcat several times. Logins in progress during the run fail; run it at a quiet hour.
+#
+# Specific variables are configured on nau-data/envs/<env>/group_vars/idpproxy_servers.yml
+- name: Configure Shibboleth IdP
+  hosts:
+    - idpproxy_servers
+  become: True
+  gather_facts: True
+  # The roles restart Tomcat from handlers at the end of the play: run them even if a later task fails,
+  # so Tomcat doesn't stay on the previous webapp.
+  force_handlers: True
+  vars:
+    # Play variables take precedence over the inventory, which sets Python 3.11 for the other playbooks.
+    ansible_python_interpreter: /usr/bin/python
+  tags:
+    - idp
+  roles:
+    - role: server_files
+      vars:
+        server_files: "{{ server_files_before }}"
+    - shibboleth-3-4-4-centos7-lite/roles/check-system
+    # - shibboleth-3-4-4-centos7-lite/roles/system
+    - shibboleth-3-4-4-centos7-lite/roles/httpd
+    - shibboleth-3-4-4-centos7-lite/roles/tomcat
+    - shibboleth-3-4-4-centos7-lite/roles/postgresql
+    - shibboleth-3-4-4-centos7-lite/roles/shibboleth
+    - shibboleth-3-4-4-centos7-lite/roles/shibboleth_files
+    - role: shibboleth-3-4-4-centos7-lite/roles/cc-cmd
+      when: install_cc_cmd is not defined or install_cc_cmd
+    - shibboleth-3-4-4-centos7-lite/roles/performance
+    - role: server_files
+      vars:
+        server_files: "{{ server_files_after }}"
