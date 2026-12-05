@@ -1,0 +1,42 @@
+#!/bin/bash -xe
+#
+# Runs idp.yml with Ansible 2.10, in its own virtual environment (venv-idp). Same steps as
+# run-ansible-playbook otherwise.
+#
+# Example
+#  ./run-ansible-idp-playbook development idp.yml --check
+#
+# Set SKIP_ROLES_INSTALL=1 to keep the roles already in vendor/roles, e.g. to deploy a role commit
+# that is not the one pinned in requirements.yml.
+#
+export LC_ALL='en_US.UTF-8'
+
+# Prepare the secure-nau-data
+# clone if not exists and checkout the branch defined on the environment variable `BRANCH_SECURE_DATA`
+# or use the default `master` branch
+BRANCH_SECURE_DATA="${BRANCH_SECURE_DATA:=master}"
+[ -d "nau-data" ] || rm -f nau-data
+[ -d "nau-data" ] || git clone -b "${BRANCH_SECURE_DATA}" git@github.com:fccn/secure-nau-data.git nau-data
+git -C "nau-data" clean -fdx
+git -C "nau-data" pull
+git -C "nau-data" checkout ${BRANCH_SECURE_DATA}
+
+# Create the virtual environment with Ansible 2.10, which needs an older Python
+PATH=$HOME/.local/bin:$PATH
+uv venv --seed venv-idp -p python3.8 --clear
+. venv-idp/bin/activate
+
+pip install -r requirements-idp.txt --exists-action w --no-compile --disable-pip-version-check
+
+# Install additional roles from ansible galaxy and directly from git
+if [ "${SKIP_ROLES_INSTALL:-0}" != "1" ]; then
+  ansible-galaxy install -p vendor/roles -r requirements.yml --force --ignore-errors
+fi
+
+NAU_ENVIRONMENT=$1
+shift
+
+HOSTS_FILE="nau-data/envs/${NAU_ENVIRONMENT}/hosts.ini"
+test -f $HOSTS_FILE || { echo "Missing hosts file $HOSTS_FILE" ; exit 1; }
+
+ansible-playbook -i $HOSTS_FILE $@

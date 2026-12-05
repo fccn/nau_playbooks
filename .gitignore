@@ -11,3 +11,4 @@ mysql_dumb.sql
 .vscode
 *.csv
 .~lock.*
+venv-idp/
