@@ -7,7 +7,8 @@
 #  ./run-ansible-idp-playbook development idp.yml --check
 #
 # Set SKIP_ROLES_INSTALL=1 to keep the roles already in vendor/roles, e.g. to deploy a role commit
-# that is not the one pinned in requirements.yml.
+# that is not the one pinned in requirements.yml. Without it, the roles are reinstalled at the versions
+# pinned in requirements.yml, replacing any role installed by hand.
 #
 export LC_ALL='en_US.UTF-8'
 
@@ -29,14 +30,26 @@ uv venv --seed venv-idp -p python3.8 --clear
 pip install -r requirements-idp.txt --exists-action w --no-compile --disable-pip-version-check
 
 # Install additional roles from ansible galaxy and directly from git
+# Without --ignore-errors: a failed install must stop the run, not deploy the role left from before.
 if [ "${SKIP_ROLES_INSTALL:-0}" != "1" ]; then
-  ansible-galaxy install -p vendor/roles -r requirements.yml --force --ignore-errors
+  ansible-galaxy install -p vendor/roles -r requirements.yml --force
+fi
+
+# Show which IdP role version is about to be deployed.
+IDP_ROLE=vendor/roles/shibboleth-3-4-4-centos7-lite
+if [ -d "${IDP_ROLE}/.git" ]; then
+  echo "IdP role: $(git -C "${IDP_ROLE}" log -1 --format='%H %s') (git clone, installed by hand)"
+elif [ -f "${IDP_ROLE}/meta/.galaxy_install_info" ]; then
+  echo "IdP role: $(grep '^version:' "${IDP_ROLE}/meta/.galaxy_install_info") (installed from requirements.yml)"
+else
+  echo "IdP role: missing or unknown version in ${IDP_ROLE}"
+  exit 1
 fi
 
 NAU_ENVIRONMENT=$1
 shift
 
 HOSTS_FILE="nau-data/envs/${NAU_ENVIRONMENT}/hosts.ini"
-test -f $HOSTS_FILE || { echo "Missing hosts file $HOSTS_FILE" ; exit 1; }
+test -f "$HOSTS_FILE" || { echo "Missing hosts file $HOSTS_FILE" ; exit 1; }
 
-ansible-playbook -i $HOSTS_FILE $@
+ansible-playbook -i "$HOSTS_FILE" "$@"
