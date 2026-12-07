@@ -7,6 +7,7 @@
 #
 #   To deploy IdP proxy servers run (separate playbook, needs Ansible 2.10):
 #     ./run-ansible-idp-playbook <env> idp.yml
+#   This playbook fails when it targets only the IdP proxy hosts, or uses --tags idp.
 #
 #   To mark a server for maintenance, like load balancer or mysql server, append to the shell command arguments:
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --tags keepalived --limit redis_docker_servers[0] -e redis_deploy=true -e keepalived_priority_override=1
@@ -69,6 +70,25 @@
 #
 #   To deploy ssh keys
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --tags ssh
+
+# The IdP proxy moved to idp.yml. Without this play, a run meant for it (--limit idpproxy_servers, a single
+# IdP host, or --tags idp) would only run the generic plays on it and still exit 0. Runs with other tags,
+# like --tags ssh, stay allowed on the IdP hosts.
+- name: Stop runs that target the IdP proxy, now deployed by idp.yml
+  hosts: all
+  gather_facts: False
+  tags:
+    - always
+  tasks:
+    - name: Fail when the run targets only the IdP proxy hosts, or uses the idp tag
+      fail:
+        msg: "deploy.yml no longer deploys the IdP proxy. Use: ./run-ansible-idp-playbook <env> idp.yml (see the README)"
+      run_once: True
+      # ansible_run_tags is a tuple on recent Ansible versions: convert it before comparing with a list.
+      when: >-
+        'idp' in ansible_run_tags or
+        (ansible_run_tags | list == ['all'] and
+         ansible_play_hosts_all | difference(groups['idpproxy_servers'] | default([])) | length == 0)
 
 - name: Infrastructure configuration
   hosts: all

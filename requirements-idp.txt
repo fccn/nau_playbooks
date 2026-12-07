@@ -1,4 +1,14 @@
 # Ansible for idp.yml only (see the comment at the top of idp.yml). Installed by run-ansible-idp-playbook
 # in its own virtual environment, with Python 3.8.
+# Every package is pinned, dependencies included: Ansible 2.10 and Python 3.8 are end-of-life, and a new
+# release of a dependency could break the run. These are the versions tested on the IdP deploys.
 ansible==2.10.7
 ansible-base==2.10.17
+cffi==1.17.1
+cryptography==47.0.0
+Jinja2==3.1.6
+MarkupSafe==2.1.5
+packaging==26.2
+pycparser==2.23
+PyYAML==6.0.3
+typing_extensions==4.13.2

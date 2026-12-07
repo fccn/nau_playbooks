@@ -77,6 +77,22 @@ deploy at a quiet hour. In `--check` mode the play stops at the IdP reinstall, b
 would create do not exist yet; that is expected. Do not use `--diff`: it prints secrets from
 `idp-custom.properties`.
 
+The wrapper reinstalls all roles at the versions pinned in `requirements.yml`, replacing any role
+installed by hand in `vendor/roles`. To deploy another version of the IdP role, install it by hand
+and run with `SKIP_ROLES_INSTALL=1`, which keeps the roles in `vendor/roles`:
+```bash
+SKIP_ROLES_INSTALL=1 ./run-ansible-idp-playbook <env> idp.yml
+```
+Before the play starts, the wrapper prints the IdP role version it is about to deploy: check it.
+
+The play restarts Tomcat at the end even when a task fails (`force_handlers`), possibly on a
+half-written configuration. After a failed run, check the IdP before leaving it: on the host,
+`curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/idp/status` must give `200`, and one
+login must work.
+
+`deploy.yml` no longer deploys the IdP proxy: it fails when it targets only the IdP proxy hosts, or
+uses `--tags idp`. The Jenkins deploy jobs run `deploy.yml`, so IdP deploys are manual.
+
 ## Run the firewall playbook
 
 `firewall.yml` (re)applies the iptables firewall configuration, independent of `deploy.yml`. It
