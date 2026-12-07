@@ -39,6 +39,12 @@ fi
 IDP_ROLE=vendor/roles/shibboleth-3-4-4-centos7-lite
 if [ -d "${IDP_ROLE}/.git" ]; then
   echo "IdP role: $(git -C "${IDP_ROLE}" log -1 --format='%H %s') (git clone, installed by hand)"
+  # The printed commit must be exactly what is deployed: refuse uncommitted or untracked changes.
+  if [ -n "$(git -C "${IDP_ROLE}" status --porcelain)" ]; then
+    git -C "${IDP_ROLE}" status --short
+    echo "IdP role: ${IDP_ROLE} has uncommitted or untracked changes; commit or remove them first"
+    exit 1
+  fi
 elif [ -f "${IDP_ROLE}/meta/.galaxy_install_info" ]; then
   echo "IdP role: $(grep '^version:' "${IDP_ROLE}/meta/.galaxy_install_info") (installed from requirements.yml)"
 else
