@@ -77,13 +77,22 @@ deploy at a quiet hour. In `--check` mode the play stops at the IdP reinstall, b
 would create do not exist yet; that is expected. Do not use `--diff`: it prints secrets from
 `idp-custom.properties`.
 
+Each run also deletes `/opt/shibboleth-idp` and `/opt/tomcat`, and with them the IdP and Tomcat logs
+(`/opt/shibboleth-idp/logs`, `/opt/tomcat/logs`). Back them up on the host before a real run if they
+may be needed later, for example for a security investigation:
+```bash
+ssh <idp-host> 'sudo tar -czf /root/idp-logs-$(date +%Y%m%d-%H%M%S).tgz -C / opt/shibboleth-idp/logs opt/tomcat/logs'
+```
+
 The wrapper reinstalls all roles at the versions pinned in `requirements.yml`, replacing any role
 installed by hand in `vendor/roles`. To deploy another version of the IdP role, install it by hand
 and run with `SKIP_ROLES_INSTALL=1`, which keeps the roles in `vendor/roles`:
 ```bash
 SKIP_ROLES_INSTALL=1 ./run-ansible-idp-playbook <env> idp.yml
 ```
-Before the play starts, the wrapper prints the IdP role version it is about to deploy: check it.
+Before the play starts, the wrapper prints the IdP role version it is about to deploy: check it. It
+stops if a role installed by hand as a git clone has uncommitted or untracked changes, so the printed
+commit is exactly what is deployed.
 
 The play restarts Tomcat at the end even when a task fails (`force_handlers`), possibly on a
 half-written configuration. After a failed run, check the IdP before leaving it: on the host,
@@ -91,7 +100,9 @@ half-written configuration. After a failed run, check the IdP before leaving it:
 login must work.
 
 `deploy.yml` no longer deploys the IdP proxy: it fails when it targets only the IdP proxy hosts, or
-uses `--tags idp`. The Jenkins deploy jobs run `deploy.yml`, so IdP deploys are manual.
+uses `--tags idp`. Runs that also target other hosts (`--limit idpproxy_servers,balancer_servers`) or
+use only `--tags always` pass, and don't deploy the IdP either. The Jenkins deploy jobs run
+`deploy.yml`, so IdP deploys are manual.
 
 ## Run the firewall playbook
 
