@@ -93,7 +93,7 @@
         backup_mysql: True
         backup_mysql_container_name: financial_manager_mysql
         backup_mysql_login_user: root
-        backup_mysql_login_password: financial_manager_mysql_root_password
+        backup_mysql_login_password: "{{ financial_manager_mysql_root_password }}"
         backup_mysql_port: "{{ financial_manager_mysql_docker_port }}"
       when: backup_financial_manager_mysql | default(true) | bool
 
