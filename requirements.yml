@@ -20,7 +20,7 @@ roles:
 
 # Install IdP Shibboleth, fccn stuff
 - src: git+https://github.com/fccn/shibboleth-3-4-4-centos7-lite.git
-  version: b8541862b35832ab1dd939053b1454d2a716b375
+  version: 40742eca195a60c2d1babb2796443237d0f5c6d8
 
 # Manage iptables
 - src: git+https://github.com/fccn/ansible-firewall.git
