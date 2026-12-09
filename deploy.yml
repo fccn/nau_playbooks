@@ -195,7 +195,6 @@
   gather_facts: True
   roles:
     - role: geerlingguy.docker
-    - role: openark_orchestrator
   tasks:
     # Jenkins controller, installed from the official Jenkins apt repository.
     # JENKINS_HOME (jobs, plugins, credentials, nodes) is not managed here.
@@ -515,14 +514,6 @@
               user: "{{ richie_nau_MYSQL_USER | default(None) }}",
               pass: "{{ richie_nau_app_richie_MYSQL_PASSWORD | default(None) }}",
               host: "%"
-            }
-          - {
-              db: "*",
-              user: "{{ openark_orchestrator_client_user | default(None) }}",
-              pass: "{{ openark_orchestrator_client_password | default(None) }}",
-              host: "{{ openark_orchestrator_client_mysql_host }}",
-              # ndbinfo.processes:SELECT
-              priv: "*.*:SUPER,PROCESS,REPLICATION SLAVE,REPLICATION CLIENT,RELOAD/meta.*:SELECT/performance_schema.replication_group_members:SELECT"
             }
           - {
               db: "*",
