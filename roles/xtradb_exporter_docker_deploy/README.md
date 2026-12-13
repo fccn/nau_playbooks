@@ -2,7 +2,8 @@
 
 Deploys the [`mysqld_exporter`](https://github.com/prometheus/mysqld_exporter) next to the Percona XtraDB
 container of each node, so the Prometheus/Grafana of the Kubernetes cluster can show the health of the
-MySQL + Galera cluster: node state, cluster size, flow control, replication queues, connections, binary log size.
+MySQL + Galera cluster: node state, cluster size, flow control, replication queues, connections, binary log size,
+the statements that use the most time and the threads by state.
 
 It is a separate role, called as the last task of the "Deploy to XtraDB database" play of `deploy.yml`. It never
 restarts the `xtradb` container, and a failure there cannot leave the keepalived priority lowered, because the
@@ -159,7 +160,7 @@ the other nodes keep scraping with the old password and report `mysql_up 0` unti
 | `xtradb_exporter_mysql_user` | `exporter` | MySQL user |
 | `xtradb_exporter_docker_image` | `docker.io/prom/mysqld-exporter:v0.21.0` | pinned version |
 | `xtradb_exporter_listen_ip` / `_listen_port` | VM IP / `9104` | where it listens |
-| `xtradb_exporter_collector_flags` | `[--collect.binlog_size]` | extra collectors |
+| `xtradb_exporter_collector_flags` | `binlog_size`, `perf_schema.eventsstatements`, `info_schema.processlist`, `info_schema.innodb_metrics` | extra collectors, see Notes |
 | `xtradb_exporter_docker_container_name` | `mysqld-exporter` | name of the exporter container |
 | `xtradb_exporter_xtradb_container_name` | `xtradb` | container of the database on the node |
 | `xtradb_exporter_mem_limit` / `_pids_limit` | `128m` / `64` | container limits (it uses about 8 MiB) |
@@ -169,10 +170,33 @@ the other nodes keep scraping with the old password and report `mysql_up 0` unti
 ## Notes
 
 - **Collectors.** The exporter enables `global_status`, `global_variables`, `slave_status`, `info_schema.innodb_cmp`,
-  `info_schema.innodb_cmpmem` and `info_schema.query_response_time` by default, and this role adds `binlog_size`.
-  The last three only report when the server uses compressed tables or has `query_response_time` enabled.
-  Do not add the `info_schema.tables`, `schema_size`, `auto_increment.columns` or `perf_schema.*` collectors to this
-  scrape: they scan `information_schema`/`performance_schema` and can be heavy on a busy database.
+  `info_schema.innodb_cmpmem` and `info_schema.query_response_time` by default. The last three only report when the
+  server uses compressed tables or has `query_response_time` enabled. This role adds:
+
+  | Collector | What it reads, every scrape | Measured cost per scrape | Series per node |
+  |---|---|---|---|
+  | `binlog_size` | `SHOW BINARY LOGS` | about 25 ms | 3 |
+  | `perf_schema.eventsstatements` | `performance_schema.events_statements_summary_by_digest`, in memory, at most `performance_schema_digests_size` (10000) rows; keeps the 100 statements with the most total time | 30 ms with 2000 digests, 90 ms with 5000, 200 ms with the table full | about 1900 (19 per statement) |
+  | `info_schema.processlist` | `information_schema.processlist`, grouped by command, state and user | 11 ms with 600 connections | about 20 |
+  | `info_schema.innodb_metrics` | `information_schema.innodb_metrics`, the counters enabled on the server (77 by default) | 2 ms | about 80 |
+
+  Measured on the production image (`percona/percona-xtradb-cluster:8.0.36`) with 600 connections open, 40 of them
+  running. On the production writer (`xtradb01-prd`, digest table full) the same queries took 36 ms, 1.1 ms and 1.2 ms.
+  The queries read in-memory tables and take no lock on the application tables.
+  `information_schema.processlist` holds the server's thread list mutex while it runs, as `SHOW PROCESSLIST` and the
+  `xtradb-connections-count` snmpd check already do. Prometheus scrapes every 30 s, so `eventsstatements` uses at most
+  0.2 s of one CPU every 30 s.
+  - `eventsstatements` labels each statement with its `digest` and the first 120 characters of its normalised text
+    (literals replaced by `?`, so no data values). The full text is in
+    `SELECT DIGEST_TEXT FROM performance_schema.events_statements_summary_by_digest WHERE DIGEST = '<digest>'`.
+    The counters start at zero when mysqld restarts or the table is truncated; use `rate()` / `increase()`.
+  - `processlist` is not split by client host (`--no-collect.info_schema.processlist.processes_by_host`): the clients
+    are Kubernetes pods, and every new pod IP would be a new series.
+  - Check the cost on a node with `curl -s <node ip>:9104/metrics | grep mysql_exporter_collector_duration_seconds`.
+
+  Do not add the `info_schema.tables`, `schema_size`, `auto_increment.columns` or the other `perf_schema.*` collectors
+  (table and index I/O waits, file events, wait events): they scan `information_schema` or a large `performance_schema`
+  table on every scrape, or need extra instruments enabled, and can be heavy on a busy database.
 - **No docker healthcheck on the container.** The deploy helper waits until the `docker ps` status of every
   container of the host is empty or `healthy`, so an `unhealthy` exporter would block the deploys of the other roles.
 - **Restart policy: `on-failure:5`, not `always`.** With `always`, an exporter that cannot start (for example it cannot

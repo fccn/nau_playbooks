@@ -32,9 +32,18 @@ xtradb_exporter_listen_port: 9104
 xtradb_exporter_uid: 65534
 xtradb_exporter_gid: 65534
 
-# On top of the default collectors. Avoid the ones that scan information_schema/performance_schema.
+# On top of the default collectors. Each one runs one query per scrape; see "Collectors" in the README for what each
+# one reads, its cost and the ones that must stay off.
 xtradb_exporter_collector_flags:
   - --collect.binlog_size
+  # Top statements by total time, from the in-memory digest summary (at most performance_schema_digests_size rows).
+  - --collect.perf_schema.eventsstatements
+  - --collect.perf_schema.eventsstatements.limit=100
+  # Threads by command and state, and by MySQL user. Not by client host: those are pod IPs, a new series per pod.
+  - --collect.info_schema.processlist
+  - --no-collect.info_schema.processlist.processes_by_host
+  # InnoDB counters that are enabled on the server (history list length, adaptive hash index, lock waits, flushing).
+  - --collect.info_schema.innodb_metrics
 xtradb_exporter_max_open_connections: 2
 xtradb_exporter_lock_wait_timeout: 2
 
