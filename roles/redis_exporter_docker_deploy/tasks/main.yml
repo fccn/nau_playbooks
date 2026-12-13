@@ -1,0 +1,102 @@
+---
+# Deploys the Prometheus exporter of the Redis of this node. It never touches the Redis container or keepalived.
+
+- name: Validate the exporter configuration
+  assert:
+    that:
+      - redis_exporter_redis_password | length > 0
+      - redis_exporter_redis_user is match('^[A-Za-z0-9_.-]+$')
+      - redis_exporter_redis_addr is match('^redis://[A-Za-z0-9.-]+:[0-9]+$')
+      - redis_exporter_docker_container_name is not search('redis')
+      - (redis_exporter_check_single_keys | select('match', '^db[0-9]+=[^,=]+$') | list | length) == (redis_exporter_check_single_keys | length)
+    fail_msg: >-
+      Define REDIS_PASSWORD in secure-nau-data, keep redis_exporter_redis_addr as redis://<host>:<port>, keep the
+      container name without "redis" (it would break the healthcheck of the redis role, which keepalived runs) and
+      write each key of redis_exporter_check_single_keys as db<N>=<key>. The password value is never printed.
+    quiet: true
+  tags:
+    - docker_deploy
+
+- name: Check if the exporter folder already exists
+  stat:
+    path: "{{ redis_exporter_docker_deploy_base_folder }}"
+  register: redis_exporter_folder
+  check_mode: false # read only
+  tags:
+    - docker_deploy
+
+# Not 0700: snmpd runs the healthcheck as its own user, which has to enter the folder.
+# The password file inside stays readable only by the container user.
+- name: Create the exporter folder
+  file:
+    path: "{{ redis_exporter_docker_deploy_base_folder }}"
+    state: directory
+    mode: "0755"
+  tags:
+    - docker_deploy
+
+# The only copy of the password in the folder, readable only by the container user. The exporter looks the password up by
+# the address of the Redis with the user in it (redis://<user>@<host>:<port>).
+- name: Write the password file of the exporter
+  copy:
+    dest: "{{ redis_exporter_docker_deploy_base_folder }}/password.json"
+    content: "{{ {redis_exporter_redis_addr | regex_replace('^redis://', 'redis://' ~ redis_exporter_redis_user ~ '@'): redis_exporter_redis_password} | to_json }}"
+    owner: "{{ redis_exporter_uid }}"
+    group: "{{ redis_exporter_gid }}"
+    mode: "0400"
+  register: redis_exporter_password_out
+  when: not ansible_check_mode or redis_exporter_folder.stat.exists
+  no_log: true
+  diff: false
+  tags:
+    - docker_deploy
+
+# The compose file carries this time as a label: when the file changes, docker-compose recreates the container, which reads
+# the file only when it starts, also when an earlier run stopped between writing the file and recreating the container.
+- name: Read when the password file last changed
+  stat:
+    path: "{{ redis_exporter_docker_deploy_base_folder }}/password.json"
+    get_checksum: false
+  register: redis_exporter_password_file
+  check_mode: false # read only
+  tags:
+    - docker_deploy
+
+# ansible-docker-deploy cannot run in a folder that check mode did not create.
+- name: Report that the exporter container would be deployed
+  debug:
+    msg: "Check mode: the exporter container would be deployed after the folder {{ redis_exporter_docker_deploy_base_folder }} is created."
+  when: ansible_check_mode and not redis_exporter_folder.stat.exists
+  tags:
+    - docker_deploy
+
+- name: Deploy the exporter container
+  include_role:
+    name: ansible-docker-deploy
+  vars:
+    docker_deploy_base_folder:      "{{ redis_exporter_docker_deploy_base_folder }}"
+    docker_deploy_compose_template: "{{ redis_exporter_docker_deploy_compose_template }}"
+    docker_deploy_templates:        "{{ redis_exporter_docker_deploy_templates }}"
+    docker_deploy_shell: true
+    # No docker healthcheck, see the compose template.
+    docker_deploy_healthcheck: false
+    # The password file is a bind mount, a new one needs a recreated container.
+    docker_deploy_force_restart: "{{ redis_exporter_password_out is changed }}"
+    docker_deploy_shell_start_default_additional_parameters_if_changed: --force-recreate
+  when: not ansible_check_mode or redis_exporter_folder.stat.exists
+  tags:
+    - docker_deploy
+
+- name: Wait until the exporter can query Redis
+  uri:
+    url: "http://{{ redis_exporter_listen_ip | default('127.0.0.1', true) }}:{{ redis_exporter_listen_port }}/metrics"
+    return_content: true
+  register: redis_exporter_metrics
+  until: redis_exporter_metrics.content | default('') is search('(?m)^redis_up 1$')
+  retries: "{{ redis_exporter_healthcheck_retries }}"
+  delay: "{{ redis_exporter_healthcheck_delay }}"
+  changed_when: false
+  when: not ansible_check_mode
+  tags:
+    - healthcheck
+    - docker_deploy

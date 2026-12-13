@@ -23,6 +23,11 @@
 #   To deploy Redis cache
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit redis_docker_servers -e redis_deploy=true
 #
+#   A full Redis deploy also deploys its Prometheus exporter, last, when redis_exporter_enabled is true for the environment
+#   in secure-nau-data. To deploy only the exporter, backup node first (the tag deploys it even when the flag is not set,
+#   and runs no keepalived or Redis task, so the VIP stays where it is):
+#     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit 'redis_docker_servers[-1]' -e redis_deploy=true --tags redis_exporter
+#
 #   To deploy ElasticSearch cluster
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit elasticsearch_docker_servers -e elasticsearch_deploy=true
 #
@@ -444,6 +449,14 @@
         keepalived_priority_override: ""
       tags: keepalived
       when: ( redis_deploy | default(false) | bool ) and redis_keepalived_vrrp_instances is defined and ( groups['redis_docker_servers'] | length ) > 1
+
+    # Last, so the keepalived priority is already restored if it fails. Only where redis_exporter_enabled is true in
+    # secure-nau-data, or when asked for explicitly with --tags redis_exporter, which runs only this role.
+    - name: Deploy the Prometheus exporter of the Redis
+      import_role:
+        name: redis_exporter_docker_deploy
+      tags: redis_exporter
+      when: ( redis_deploy | default(false) | bool ) and ( ( redis_exporter_configured | bool ) or 'redis_exporter' in ansible_run_tags )
 
 - name: Deploy richie mysql docker servers
   hosts: richie_mysql_docker_servers
