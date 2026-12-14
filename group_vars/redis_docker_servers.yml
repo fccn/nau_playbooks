@@ -10,6 +10,19 @@ redis_snmpd_configs:
   - extend redis_healthcheck                  /usr/bin/make --jobs 20 --no-print-directory --directory {{ redis_docker_deploy_base_folder }} silent-healthcheck
   - extend redis_connected_clients            /usr/bin/make --jobs 20 --no-print-directory --directory {{ redis_docker_deploy_base_folder }} redis-connected-clients
 
+# Prometheus exporter of the Redis. Deployed and monitored only where redis_exporter_enabled is true in secure-nau-data,
+# per environment. Not defined here on purpose: this file would win over secure-nau-data.
+redis_exporter_configured: "{{ redis_exporter_enabled | default(false) | bool }}"
+
+# folder of the exporter deployment, also used by the role
+redis_exporter_docker_deploy_base_folder: /nau/ops/redis-exporter
+
+# SNMPD configuration to monitor the exporter health
+redis_exporter_snmpd_configs: "{{ [ 'extend redis_exporter_healthcheck /usr/bin/make --jobs 20 --no-print-directory --directory ' ~ redis_exporter_docker_deploy_base_folder ~ ' silent-healthcheck' ] if ( redis_exporter_configured | bool ) else [] }}"
+
+# Not in makefile_healthcheck on purpose: the maintenance playbooks wait up to 25 minutes for it,
+# so a dead metrics exporter would block the maintenance of the Redis nodes.
+
 redis_keepalived_is_primary: "{{ groups['redis_docker_servers'][0] == inventory_hostname }}"
 redis_keepalived_state: "{{ 'MASTER' if redis_keepalived_is_primary else 'BACKUP' }}"
 redis_keepalived_peer_ipv4: "{{ hostvars[ (groups['redis_docker_servers'] | difference([inventory_hostname]))[0] ].ansible_host }}"

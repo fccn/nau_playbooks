@@ -12,6 +12,7 @@ snmpd_configs: "{{
   ( observability_snmpd_configs if observability_snmpd_configs is defined else [] ) +
   ( elasticsearch_snmpd_configs if elasticsearch_snmpd_configs is defined else [] ) +
   ( redis_snmpd_configs if redis_snmpd_configs is defined else [] ) +
+  ( redis_exporter_snmpd_configs if redis_exporter_snmpd_configs is defined else [] ) +
   ( mongo_snmpd_configs if mongo_snmpd_configs is defined else [] ) +
   ( financial_manager_mysql_snmpd_configs if financial_manager_mysql_snmpd_configs is defined else [] ) +
   ( financial_manager_snmpd_configs if financial_manager_snmpd_configs is defined else [] ) +

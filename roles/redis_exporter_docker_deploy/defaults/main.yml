@@ -1,0 +1,58 @@
+---
+# Prometheus exporter of the Redis of this node, one container per node. See the README.
+
+# Pinned by digest: read the CHANGELOG of redis_exporter before upgrading, metric names can change.
+redis_exporter_docker_image: docker.io/oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
+# Must not contain `redis`: the Makefile of the redis role finds the Redis container with
+# `docker ps --filter name=redis` (a substring match) and `egrep "^redis"`, and keepalived runs that healthcheck.
+redis_exporter_docker_container_name: kv-exporter
+
+# The Redis of this node, through the port it publishes on the host.
+redis_exporter_redis_addr: "redis://127.0.0.1:{{ redis_docker_port | default(6379) }}"
+# The ACL user of the applications. The `default` user is disabled in every environment, and a read-only user for the
+# exporter needs a change of redis.conf, which restarts Redis (see the README).
+redis_exporter_redis_user: "{{ redis_acl_username | default('nau_redis') }}"
+# REDIS_PASSWORD, already defined per environment in secure-nau-data.
+redis_exporter_redis_password: "{{ REDIS_PASSWORD | default('') }}"
+
+# The metrics have no auth or TLS, so listen only on the VM address that Prometheus scrapes: the one on the
+# 172.22.1.0/24 network (ansible_additional_ipv4 on dev and stage, ansible_host on prod). Empty listens on all interfaces.
+redis_exporter_listen_ip: "{{ ansible_additional_ipv4 | default(ansible_host) | default('') }}"
+redis_exporter_listen_port: 9121
+
+# Celery queues, exported as `redis_key_size{db,key}` (the length of each list, 0 when it is empty). Only these keys are
+# read (TYPE and LLEN), with no SCAN. db0: the LMS and CMS workers (the queues KEDA scales on), db6: rgg.
+redis_exporter_check_single_keys:
+  - db0=edx.lms.core.default
+  - db0=edx.lms.core.high
+  - db0=edx.lms.core.high_mem
+  - db0=edx.cms.core.default
+  - db0=edx.cms.core.high
+  - db0=edx.cms.core.low
+  - db6=gamma
+
+redis_exporter_connection_timeout: 5s
+
+# User of the image. It runs the container and owns the password file.
+redis_exporter_uid: 59000
+redis_exporter_gid: 59000
+
+# Docker restarts after a crash, never reset (see the compose template).
+redis_exporter_restart_max_retries: 5
+
+redis_exporter_mem_limit: 128m
+redis_exporter_pids_limit: 64
+
+# Also defined for the redis_docker_servers group in group_vars/redis_docker_servers.yml (snmpd needs it), which wins
+# over this one.
+redis_exporter_docker_deploy_base_folder: /nau/ops/redis-exporter
+redis_exporter_docker_deploy_compose_template: templates/docker-compose.yml.j2
+
+# Makefile with the healthcheck, also used by snmpd.
+redis_exporter_docker_deploy_templates:
+  - src: templates/Makefile
+    dest: "{{ redis_exporter_docker_deploy_base_folder }}/Makefile"
+
+# Waits for `redis_up 1` after the deploy.
+redis_exporter_healthcheck_retries: 12
+redis_exporter_healthcheck_delay: 5
