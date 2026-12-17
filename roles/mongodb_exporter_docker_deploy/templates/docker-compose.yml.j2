@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+#
+# Docker compose file for the Prometheus exporter of the MongoDB.
+#
+version: '3.8'
+
+services:
+
+  exporter:
+    image: {{ mongodb_exporter_docker_image }}
+    # Must not start with `mongo`: the memory healthcheck of the mongo role matches containers with `egrep "^mongo"`.
+    container_name: {{ mongodb_exporter_docker_container_name }}
+    # Not `always`: a crash-looping container shows as `Restarting` in `docker ps`, which blocks the deploys of the
+    # other roles for up to 20 minutes. With on-failure it gives up and stays `Exited`.
+    # Docker only restarts it after a reboot if the last exit was not 0, hence SIGKILL (exit 137) as the stop signal.
+    # The retries are never reset: after that many crashes it stays down until the next deploy.
+    restart: "on-failure:{{ mongodb_exporter_restart_max_retries }}"
+    stop_signal: SIGKILL
+    # Reaches the MongoDB of this node on 127.0.0.1 and serves the metrics on the host.
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ mongodb_exporter_mem_limit }}
+    pids_limit: {{ mongodb_exporter_pids_limit }}
+    # MONGODB_USER and MONGODB_PASSWORD, so the password is not in this file or in a command line.
+    env_file:
+      - credentials.env
+    # No docker healthcheck: an unhealthy container would block the deploys of the other roles. Use `make healthcheck`.
+    command:
+      # Only this node, even when it is a secondary.
+      - --mongodb.uri=mongodb://127.0.0.1:{{ mongodb_exporter_mongo_port }}/admin?directConnection=true
+      - --web.listen-address={{ mongodb_exporter_listen_ip }}:{{ mongodb_exporter_listen_port }}
+{% for flag in mongodb_exporter_collector_flags %}
+      - {{ flag }}
+{% endfor %}

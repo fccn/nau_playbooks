@@ -20,6 +20,10 @@
 #   To deploy Mongo DB
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit mongo_docker_servers -e mongo_deploy=true
 #
+#   A full Mongo deploy also deploys its Prometheus exporter, last, when mongodb_exporter_password is set.
+#   To deploy only the exporter, last node first (no MongoDB task runs, so mongod is not restarted):
+#     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit 'mongo_docker_servers[-1]' -e mongo_deploy=true --tags mongodb_exporter
+#
 #   To deploy Redis cache
 #     ansible-playbook -i nau-data/envs/<env>/hosts.ini deploy.yml --limit redis_docker_servers -e redis_deploy=true
 #
@@ -347,6 +351,20 @@
         mongo_docker_command_bind_ip_additional_list:
           - "{{ ansible_additional_ipv4 | default('') }}"
       when: mongo_deploy | default(false) | bool
+
+    # Last, after mongod is healthy. Without a valid mongodb_exporter_password a full deploy skips it, and
+    # --tags mongodb_exporter fails.
+    - name: Deploy the Prometheus exporter of the MongoDB
+      import_role:
+        name: mongodb_exporter_docker_deploy
+      tags: mongodb_exporter
+      when: ( mongo_deploy | default(false) | bool ) and ( ( mongodb_exporter_configured | bool ) or 'mongodb_exporter' in ansible_run_tags )
+    - name: Skip the Prometheus exporter of the MongoDB, mongodb_exporter_password is not set
+      debug:
+        msg: >-
+          The MongoDB exporter was not deployed on {{ inventory_hostname }}: define mongodb_exporter_password
+          (32 letters and digits) in secure-nau-data, then run with --tags mongodb_exporter.
+      when: ( mongo_deploy | default(false) | bool ) and not ( mongodb_exporter_configured | bool ) and 'mongodb_exporter' not in ansible_run_tags
 
 - name: Set Mongo Feature compatibility
   hosts: mongo_docker_servers
