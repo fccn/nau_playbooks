@@ -13,6 +13,18 @@ mongo_snmpd_configs:
 
 mongo_makefile_healthcheck: [ "{{ mongo_docker_deploy_base_folder }}" ]
 
+# Prometheus exporter of the MongoDB. Deployed and monitored only when its password is set in secure-nau-data.
+mongodb_exporter_configured: "{{ ( mongodb_exporter_password | default('') ) is match('^[A-Za-z0-9]{32}$') }}"
+
+# folder of the exporter deployment, also used by the role
+mongodb_exporter_docker_deploy_base_folder: /nau/ops/mongodb-exporter
+
+# SNMPD configuration to monitor the exporter health
+mongodb_exporter_snmpd_configs: "{{ [ 'extend mongodb_exporter_healthcheck /usr/bin/make --jobs 20 --no-print-directory --directory ' ~ mongodb_exporter_docker_deploy_base_folder ~ ' silent-healthcheck' ] if ( mongodb_exporter_configured | bool ) else [] }}"
+
+# Not in makefile_healthcheck on purpose: the maintenance playbooks wait up to 25 minutes for it,
+# so a dead metrics exporter would block the maintenance of the MongoDB nodes.
+
 mongo_docker_admin_username: "{{ MONGO_ADMIN_USER | default('admin') }}"
 mongo_docker_admin_password: "{{ MONGO_ADMIN_PASSWORD }}"
 # Pinned to the version running on PROD: the role runs `docker-compose pull` before `up -d`, so a moving tag

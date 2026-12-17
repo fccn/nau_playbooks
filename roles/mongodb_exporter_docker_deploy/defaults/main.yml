@@ -1,0 +1,74 @@
+---
+# Prometheus exporter of the MongoDB of this node, one container per node. See the README.
+
+# Pinned by digest: the exporter is still 0.x and minor versions can change metrics. Read its CHANGELOG before upgrading.
+mongodb_exporter_docker_image: docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
+# Must not start with `mongo`: the memory healthcheck of the mongo role matches containers with `egrep "^mongo"`.
+mongodb_exporter_docker_container_name: percona-mongodb-exporter
+
+# The MongoDB of this node: its container (for the shell that manages the user) and its port on the host.
+mongodb_exporter_mongo_container_name: "{{ mongo_docker_container_name | default('mongo') }}"
+mongodb_exporter_mongo_port: "{{ mongo_docker_port | default(27017) }}"
+mongodb_exporter_mongo_shell_command: "{{ mongo_shell_command | default('mongosh') }}"
+mongodb_exporter_replica_set: "{{ MONGO_REPL_SET | default('rs0') }}"
+# Admin user that creates the user of the exporter (MONGO_ADMIN_USER / MONGO_ADMIN_PASSWORD in secure-nau-data).
+mongodb_exporter_admin_username: "{{ mongo_docker_admin_username | default('') }}"
+mongodb_exporter_admin_password: "{{ mongo_docker_admin_password | default('') }}"
+
+# MongoDB user of the exporter. The replica set replicates it, so it exists once per environment.
+mongodb_exporter_user: mongodb_exporter
+# Required, set it per environment in secure-nau-data: exactly 32 letters and digits.
+# mongodb_exporter_password:
+# What the exporter needs: serverStatus, replSetGetStatus, getDiagnosticData and dbStats (clusterMonitor), and the oplog
+# (read on local).
+mongodb_exporter_roles:
+  - role: clusterMonitor
+    db: admin
+  - role: read
+    db: local
+
+# The metrics have no auth or TLS, so listen only on the VM address that Prometheus scrapes: the one on the
+# 172.22.1.0/24 network (ansible_additional_ipv4 on stage, ansible_host on dev and prod). Empty listens on all interfaces.
+mongodb_exporter_listen_ip: "{{ ansible_additional_ipv4 | default(ansible_host) | default('') }}"
+mongodb_exporter_listen_port: 9216
+
+# Each one runs one command per scrape; see "Collectors" in the README.
+mongodb_exporter_collector_flags:
+  - --collector.diagnosticdata
+  - --collector.replicasetstatus
+  - --collector.dbstats
+  - --collector.fcv
+
+# Docker restarts after a crash, never reset (see the compose template).
+mongodb_exporter_restart_max_retries: 5
+
+mongodb_exporter_mem_limit: 128m
+mongodb_exporter_pids_limit: 64
+
+# Also defined for the mongo_docker_servers group in group_vars/mongo_docker_servers.yml (snmpd needs it), which wins over
+# this one.
+mongodb_exporter_docker_deploy_base_folder: /nau/ops/mongodb-exporter
+mongodb_exporter_docker_deploy_compose_template: templates/docker-compose.yml.j2
+
+# Makefile with the healthcheck, also used by snmpd.
+mongodb_exporter_docker_deploy_templates:
+  - src: templates/Makefile
+    dest: "{{ mongodb_exporter_docker_deploy_base_folder }}/Makefile"
+
+# Waits for a healthy member before touching the user, and then for `mongodb_up 1`.
+mongodb_exporter_wait_member_retries: 30
+mongodb_exporter_wait_member_delay: 10
+mongodb_exporter_healthcheck_retries: 12
+mongodb_exporter_healthcheck_delay: 5
+
+# mongosh in the MongoDB container, with the script on stdin, so no password is in a command line.
+mongodb_exporter_mongo_script_command:
+  - docker
+  - exec
+  - -i
+  - "{{ mongodb_exporter_mongo_container_name }}"
+  - "{{ mongodb_exporter_mongo_shell_command }}"
+  - --nodb
+  - --quiet
+  - --file
+  - /dev/stdin

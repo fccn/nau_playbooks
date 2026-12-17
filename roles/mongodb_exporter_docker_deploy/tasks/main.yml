@@ -1,0 +1,215 @@
+---
+# Deploys the Prometheus exporter of this MongoDB node. It never touches the MongoDB container.
+
+- name: Validate the exporter configuration
+  assert:
+    that:
+      - mongodb_exporter_password is defined
+      - mongodb_exporter_password is match('^[A-Za-z0-9]{32}$')
+      - mongodb_exporter_user is match('^[A-Za-z0-9_.-]+$')
+      - mongodb_exporter_admin_username | length > 0
+      - mongodb_exporter_admin_password | length > 0
+      - mongodb_exporter_docker_container_name is not match('^mongo')
+    fail_msg: >-
+      Define mongodb_exporter_password in secure-nau-data (group_vars/mongo_docker_servers.yml) with exactly 32 letters and
+      digits, the MongoDB admin user and password (MONGO_ADMIN_USER, MONGO_ADMIN_PASSWORD), and keep the container name from
+      starting with "mongo" (the memory healthcheck of the mongo role matches that prefix). No password is printed.
+    quiet: true
+  tags:
+    - docker_deploy
+
+- name: Wait until the MongoDB of this node is the primary or a secondary
+  command:
+    argv: "{{ mongodb_exporter_mongo_script_command }}"
+  args:
+    stdin: |
+      const admin = new Mongo("mongodb://127.0.0.1:{{ mongodb_exporter_mongo_port }}/?directConnection=true").getDB("admin");
+      admin.auth({{ mongodb_exporter_admin_username | to_json }}, {{ mongodb_exporter_admin_password | to_json }});
+      const hello = admin.hello();
+      print(hello.isWritablePrimary ? "PRIMARY" : (hello.secondary ? "SECONDARY" : "OTHER"));
+  register: mongodb_exporter_node_state
+  until: mongodb_exporter_node_state.stdout | default('') | trim in ['PRIMARY', 'SECONDARY']
+  retries: "{{ mongodb_exporter_wait_member_retries }}"
+  delay: "{{ mongodb_exporter_wait_member_delay }}"
+  changed_when: false
+  # When the retries run out, the next task stops the role with a message that has no password in it.
+  ignore_errors: true
+  check_mode: false # read only
+  no_log: true
+  tags:
+    - docker_deploy
+
+- name: Stop if the MongoDB of this node is not the primary or a secondary
+  fail:
+    msg: >-
+      The MongoDB of {{ inventory_hostname }} did not answer as the primary or a secondary
+      ({{ mongodb_exporter_node_state.stdout | default('') | trim | default('no answer', true) }},
+      {{ mongodb_exporter_node_state.stderr_lines | default([]) | last | default('') }}), so the exporter user was not
+      touched. Check that mongod runs and is a member of the replica set (`make mongo-status` in
+      {{ mongo_docker_deploy_base_folder | default('/nau/ops/mongo') }}), and the admin user (MONGO_ADMIN_USER,
+      MONGO_ADMIN_PASSWORD in secure-nau-data).
+  when: mongodb_exporter_node_state.stdout | default('') | trim not in ['PRIMARY', 'SECONDARY']
+  tags:
+    - docker_deploy
+
+# The roles as `role@db`, sorted, and whether the exporter can log in with its password, on this node.
+- name: Read the roles of the exporter user and test its login
+  command:
+    argv: "{{ mongodb_exporter_mongo_script_command }}"
+  args:
+    stdin: |
+      // primaryPreferred: the user is read on this node, also when it is a secondary.
+      const uri = "mongodb://127.0.0.1:{{ mongodb_exporter_mongo_port }}/?directConnection=true&readPreference=primaryPreferred";
+      const admin = new Mongo(uri).getDB("admin");
+      admin.auth({{ mongodb_exporter_admin_username | to_json }}, {{ mongodb_exporter_admin_password | to_json }});
+      const user = admin.getUser({{ mongodb_exporter_user | to_json }});
+      let login = false;
+      try {
+        new Mongo(uri).getDB("admin").auth({{ mongodb_exporter_user | to_json }}, {{ mongodb_exporter_password | to_json }});
+        login = true;
+      } catch (e) {}
+      print(JSON.stringify({
+        exists: user !== null,
+        roles: user ? user.roles.map(r => r.role + "@" + r.db).sort().join(",") : "",
+        login: login,
+      }));
+  register: mongodb_exporter_user_state
+  changed_when: false
+  failed_when: false
+  check_mode: false # read only
+  no_log: true
+  tags:
+    - docker_deploy
+
+- name: Stop if the exporter user could not be read
+  fail:
+    msg: >-
+      Could not read the MongoDB user {{ mongodb_exporter_user }} with the admin user
+      ({{ mongodb_exporter_user_state.stderr_lines | default([]) | last | default('no output') }}).
+      Check MONGO_ADMIN_USER and MONGO_ADMIN_PASSWORD in secure-nau-data.
+  when: mongodb_exporter_user_state.rc != 0
+  tags:
+    - docker_deploy
+
+- name: Decide if the exporter user has to be created or updated
+  set_fact:
+    mongodb_exporter_user_info: "{{ mongodb_exporter_user_state.stdout_lines | last | from_json }}"
+    mongodb_exporter_expected_roles: "{{ mongodb_exporter_roles | map(attribute='role') | zip(mongodb_exporter_roles | map(attribute='db')) | map('join', '@') | sort | join(',') }}"
+  tags:
+    - docker_deploy
+
+- name: Report that the exporter user would be created or updated
+  debug:
+    msg: "Check mode: the MongoDB user {{ mongodb_exporter_user }} would be created or updated."
+  when: ansible_check_mode and (not mongodb_exporter_user_info.login or mongodb_exporter_user_info.roles != mongodb_exporter_expected_roles)
+  tags:
+    - docker_deploy
+
+# On the primary, through a replica set connection, and acknowledged by a majority, so the next nodes find the user.
+- name: Create or update the exporter user
+  command:
+    argv: "{{ mongodb_exporter_mongo_script_command }}"
+  args:
+    stdin: |
+      const admin = new Mongo("mongodb://127.0.0.1:{{ mongodb_exporter_mongo_port }}/?replicaSet={{ mongodb_exporter_replica_set }}").getDB("admin");
+      admin.auth({{ mongodb_exporter_admin_username | to_json }}, {{ mongodb_exporter_admin_password | to_json }});
+      const user = {{ mongodb_exporter_user | to_json }};
+      const pwd = {{ mongodb_exporter_password | to_json }};
+      const roles = {{ mongodb_exporter_roles | to_json }};
+      const writeConcern = { w: "majority", wtimeout: 60000 };
+      if (admin.getUser(user) === null) {
+        admin.createUser({ user: user, pwd: pwd, roles: roles }, writeConcern);
+        print("created");
+      } else {
+        admin.updateUser(user, { pwd: pwd, roles: roles }, writeConcern);
+        print("updated");
+      }
+  register: mongodb_exporter_user_out
+  when: not mongodb_exporter_user_info.login or mongodb_exporter_user_info.roles != mongodb_exporter_expected_roles
+  failed_when: false
+  no_log: true
+  tags:
+    - docker_deploy
+
+- name: Stop if the exporter user could not be created or updated
+  fail:
+    msg: >-
+      Could not create or update the MongoDB user {{ mongodb_exporter_user }} on the primary of
+      {{ mongodb_exporter_replica_set }} ({{ mongodb_exporter_user_out.stderr_lines | default([]) | last | default('no output') }}).
+  when: mongodb_exporter_user_out is not skipped and mongodb_exporter_user_out.rc | default(0) != 0
+  tags:
+    - docker_deploy
+
+- name: Check if the exporter folder already exists
+  stat:
+    path: "{{ mongodb_exporter_docker_deploy_base_folder }}"
+  register: mongodb_exporter_folder
+  check_mode: false # read only
+  tags:
+    - docker_deploy
+
+# Not 0700: snmpd runs the healthcheck as its own user, which has to enter the folder.
+# The credentials file inside stays readable only by root, which runs docker-compose.
+- name: Create the exporter folder
+  file:
+    path: "{{ mongodb_exporter_docker_deploy_base_folder }}"
+    state: directory
+    mode: "0755"
+  tags:
+    - docker_deploy
+
+# The only copy of the password on the host. docker-compose reads it (as root) into the environment of the container.
+- name: Write the credentials file of the exporter
+  copy:
+    dest: "{{ mongodb_exporter_docker_deploy_base_folder }}/credentials.env"
+    content: |
+      MONGODB_USER={{ mongodb_exporter_user }}
+      MONGODB_PASSWORD={{ mongodb_exporter_password }}
+    owner: root
+    group: root
+    mode: "0400"
+  register: mongodb_exporter_credentials_out
+  when: not ansible_check_mode or mongodb_exporter_folder.stat.exists
+  no_log: true
+  diff: false
+  tags:
+    - docker_deploy
+
+# ansible-docker-deploy cannot run in a folder that check mode did not create.
+- name: Report that the exporter container would be deployed
+  debug:
+    msg: "Check mode: the exporter container would be deployed after the folder {{ mongodb_exporter_docker_deploy_base_folder }} is created."
+  when: ansible_check_mode and not mongodb_exporter_folder.stat.exists
+  tags:
+    - docker_deploy
+
+- name: Deploy the exporter container
+  include_role:
+    name: ansible-docker-deploy
+  vars:
+    docker_deploy_base_folder:      "{{ mongodb_exporter_docker_deploy_base_folder }}"
+    docker_deploy_compose_template: "{{ mongodb_exporter_docker_deploy_compose_template }}"
+    docker_deploy_templates:        "{{ mongodb_exporter_docker_deploy_templates }}"
+    docker_deploy_shell: true
+    # No docker healthcheck, see the compose template.
+    docker_deploy_healthcheck: false
+    # The credentials are read when the container is created, new ones need a recreated container.
+    docker_deploy_force_restart: "{{ mongodb_exporter_credentials_out is changed }}"
+    docker_deploy_shell_start_default_additional_parameters_if_changed: --force-recreate
+  when: not ansible_check_mode or mongodb_exporter_folder.stat.exists
+  tags:
+    - docker_deploy
+
+- name: Wait until the exporter can query MongoDB
+  uri:
+    url: "http://{{ mongodb_exporter_listen_ip | default('127.0.0.1', true) }}:{{ mongodb_exporter_listen_port }}/metrics"
+    return_content: true
+  register: mongodb_exporter_metrics
+  until: mongodb_exporter_metrics.content | default('') is search('(?m)^mongodb_up\{[^}]*\} 1$')
+  retries: "{{ mongodb_exporter_healthcheck_retries }}"
+  delay: "{{ mongodb_exporter_healthcheck_delay }}"
+  changed_when: false
+  when: not ansible_check_mode
+  tags:
+    - healthcheck
+    - docker_deploy
