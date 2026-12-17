@@ -2,8 +2,8 @@
 # snmpd configuration used by nagios and cacti.
 # Nagios sent alarms when something is not ok.
 # Cacti generate time series based charts.
-# to test execute this command on the server
-#   snmpwalk -v 2c -c d84jvmsq94uo localhost NET-SNMP-EXTEND-MIB::nsExtendOutputFull
+# to test, run this command on the server (the community is snmpd_community_string in secure-nau-data):
+#   snmpwalk -v 2c -c "$COMMUNITY" localhost NET-SNMP-EXTEND-MIB::nsExtendOutputFull
 snmpd_configs: "{{
   ( openedx_snmpd_configs if openedx_snmpd_configs is defined else [] ) +
   ( openedx_mysql_snmpd_configs if openedx_mysql_snmpd_configs is defined else [] ) +
